@@ -9,7 +9,7 @@ if ! command -v curl &> /dev/null; then
         && apt-get clean && rm -rf /var/lib/apt/lists/*
 fi
 
-DEFAULT_INSTALLER_SHA256="ba92dd27e5c06f0d3bbc58bfa4b9cfb6599cd2742fbb1f92a2765e6c07dedb5a"
+DEFAULT_INSTALLER_SHA256="a1b306ce2341477eb7d1394055936020e2e1e2889ef02381b2265b57b37b991d"
 
 install_codex() {
     installer="$(mktemp /tmp/devbox-codex-installer.XXXXXX)"

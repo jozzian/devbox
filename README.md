@@ -37,59 +37,53 @@ installed.
 The firewall allowlists the npm, PyPI and crates registries by default
 (see Firewall below), so once a project has a runtime, package installs
 work without a firewall change. Adding a runtime or system package
-means editing the template `Dockerfile` and re-bootstrapping. It can't
-be done from inside a running container, which has no root beyond three
-fixed no-argument scripts.
+means a devcontainer feature or `Dockerfile.extra` line in the
+project's own `.devbox/` (see Adding tooling below) and a rebuild. It
+can't be done from inside a running container, which has no root
+beyond three fixed no-argument scripts.
 
 ## Adding tooling for one project
 
 Keep the template minimal and add what a single project needs to that
-project. A project's `.devcontainer/` is a plain copy of the template,
-and `devbox <dir>` only bootstraps it when it's missing, so anything you
-put there stays put across sessions. That directory, not this repo's
-`Dockerfile`, is where per-project tooling belongs.
+project's `.devbox/devbox.json` — not this repo's `Dockerfile`, and not
+the project's generated `.devcontainer/`, which `devbox update`/
+`rebuild` overwrite. `.devbox/` is the part that's committed and
+persistent (see Project layout below).
 
 Prefer a [devcontainer feature](https://containers.dev/features) over
 apt. Debian bookworm's runtime packages are frozen at whatever version
 shipped with the release, and for language runtimes that ages badly
 (bookworm's `nodejs` is Node 18, already end-of-life), whereas a feature
-installs the version you name. Add it to the project's
-`.devcontainer/devcontainer.json`, alongside devbox's own local
-features:
+installs the version you name. Add it to `.devbox/devbox.json`'s
+`features`:
 
-    "features": {
-      "./features/claude-code": {},
-      "./features/codex": {},
-      "./features/credentials": {},
-      "./features/firewall": {},
-      "ghcr.io/devcontainers/features/node:1": { "version": "22" }
+    {
+      "harnesses": ["claude-code", "codex"],
+      "presets": ["base", "claude-code"],
+      "features": {
+        "ghcr.io/devcontainers/features/node:1": { "version": "22" }
+      }
     }
 
-Then rebuild that project's container once, from the host:
+Need an apt package instead (nothing to install it from as a devcontainer
+feature)? Put the `RUN apt-get install ...` line in `.devbox/Dockerfile.extra` —
+`devbox` inserts it into the generated Dockerfile before the image drops
+root, so it can still install things.
 
-    devcontainer up --workspace-folder <project> --remove-existing-container
+Then rebuild once:
 
-`--remove-existing-container` is the part that matters. `devbox` stops a
-project's container when the session ends rather than deleting it, and a
-plain `devcontainer up` will restart that container as-is, so a config
-change alone doesn't get you a rebuild. After the one rebuild, go back
-to using `devbox <project>` normally.
+    devbox rebuild <project>
 
-A feature installs while the image builds, which happens on the host
-before the container's firewall exists, so pulling one needs no
-allowlist change. Runtime traffic is separate: the npm, PyPI and crates
-registries are allowlisted by default, and anything else the tool talks
-to needs `devbox firewall add`.
+A feature or `Dockerfile.extra` line installs while the image builds,
+which happens on the host before the container's firewall exists, so
+either needs no allowlist change. Runtime traffic is separate: the npm,
+PyPI and crates registries are allowlisted by default, and anything
+else the tool talks to needs `devbox firewall add`.
 
-Two things to keep in mind:
-
-- Commit the project's `.devcontainer/` so the customisation is
-  reproducible. This repo gitignores its own only because here it's a
-  bootstrapped copy of the template rather than a project's config.
-- Re-bootstrapping to pick up a newer template version (`rm -rf
-  .devcontainer && devbox <project>`) discards these edits, the same way
-  it discards `firewall.d/`. Copy the directory aside first and reapply
-  your changes after.
+Commit `.devbox/devbox.json` (and `.devbox/Dockerfile.extra` if you
+added one) so the customisation is reproducible — `devbox update` on a
+newer devbox version regenerates `.devcontainer/` from it automatically,
+no copy-aside-and-reapply needed.
 
 ## Security notes
 
@@ -145,10 +139,9 @@ A couple of things to know:
   ```bash
   devbox firewall enable codex
   ```
-  If you still see the timeout after that, your project's bootstrapped
-  `.devcontainer/` likely predates the `codex` preset entirely — check
-  `devbox firewall list` to confirm `chatgpt.com` shows up, and re-run
-  `devbox firewall enable codex` if not.
+  If you still see the timeout after that, check `devbox firewall list`
+  to confirm `chatgpt.com` shows up, and re-run `devbox firewall enable
+  codex` if not.
 - **The bubblewrap warning on startup is expected.** Codex normally
   sandboxes the commands *it* runs using Linux user namespaces
   (bubblewrap). Building those namespaces needs capabilities devbox's
@@ -196,23 +189,27 @@ container stalls with no output, the firewall is not why — check
 `devbox firewall list` and `devbox firewall test <domain>` anyway, but
 expect an error rather than a freeze.
 
-`devbox <project-dir>` copies in a default set — `base.txt` (package
-registries) and `claude-code.txt` (Anthropic API, Claude Code
-telemetry) — plus an empty, commented `99-custom.txt` for your own
-additions. Unlike the rest of bootstrapping this isn't tied to first
-run: any project without a `firewall.d/` gets one, so projects
-bootstrapped before it existed are repaired on their next `devbox`.
-A `firewall.d/` that already exists is left alone — trim it freely,
-nothing is put back underneath you.
+`firewall.d/` itself is generated output, rebuilt from scratch on every
+`devbox`/`update`/`rebuild` — never hand-edit it, edits don't survive
+the next run. What does survive, because it lives under `.devbox/` (see
+Project layout below): which presets a project has enabled
+(`.devbox/devbox.json`'s `presets`, default `["base", "claude-code"]`)
+and its own extra domains (`.devbox/allow.txt`). `devbox firewall add`/
+`enable` write to those, then regenerate `firewall.d/` and reload a
+running container's firewall — so editing `.devbox/devbox.json` or
+`.devbox/allow.txt` by hand works too, it just won't take effect until
+the next generation (run any `devbox firewall` command, or `devbox
+rebuild`, to force one).
 
-The contents are still a one-time copy: editing
-`features/firewall/presets/` here doesn't retroactively change a
-project that already has the preset. Use `devbox firewall enable
-<preset>` to re-copy one.
+Presets are read fresh from the installed devbox version every time
+`firewall.d/` regenerates, never copied once and frozen — so updating
+devbox to a release that changed a preset's domains picks that up
+automatically on the project's next `devbox`/`update`/`rebuild`,
+without needing `devbox firewall enable` again.
 
 ```bash
-devbox firewall add <domain> [project-dir]      # append to 99-custom.txt, reload if running
-devbox firewall enable <preset> [project-dir]   # copy a known preset in, reload if running
+devbox firewall add <domain> [project-dir]      # append to .devbox/allow.txt, regenerate, reload if running
+devbox firewall enable <preset> [project-dir]   # enable a known preset in .devbox/devbox.json, regenerate, reload if running
 devbox firewall list [project-dir]              # show the resolved allowlist, grouped by file
 devbox firewall test <domain> [project-dir]     # check reachability under current rules
 ```
@@ -255,9 +252,10 @@ an explicit `devbox firewall enable <preset>` per project.
     newgrp docker          # or log out/in
     docker ps               # confirm no "permission denied" error
     ```
-- `curl` — not installed by default on some minimal Ubuntu setups:
+- `curl`, `git`, `jq` — `jq` not installed by default on some minimal
+  Ubuntu setups:
   ```bash
-  sudo apt install curl -y
+  sudo apt install curl git jq -y
   ```
 - The [devcontainer CLI](https://github.com/devcontainers/cli):
   ```bash
@@ -277,35 +275,61 @@ an explicit `devbox firewall enable <preset>` per project.
 ## Install
 
 ```bash
-git clone <YOUR_REPO_URL> ~/.devbox-template
-echo 'source ~/.devbox-template/devbox.sh' >> ~/.bashrc   # or ~/.zshrc
-source ~/.bashrc
+curl -fsSL https://raw.githubusercontent.com/jozzian/devbox/main/install.sh | bash
 ```
+
+Clones devbox into `~/.local/share/devbox` and links `devbox` into
+`~/.local/bin`. Safe to re-run.
 
 ## Use
 
 ```bash
-devbox <project-dir>
-devbox doctor          # check requirements and diagnose setup issues
-devbox firewall add <domain> [project-dir]     # allowlist one more domain
-devbox firewall enable <preset> [project-dir]  # allowlist a known tool's domains
-devbox firewall list [project-dir]             # show what's allowed and why
-devbox firewall test <domain> [project-dir]    # check reachability under current rules
+devbox <project-dir>                            # open a project (doctor check, build, shell, recorded session)
+devbox shell [project-dir]                      # bash in the project's container, starting it if needed
+devbox init [project-dir]                       # create .devbox/ with defaults
+devbox update [project-dir]                      # update devbox itself, then regenerate the project
+devbox rebuild [project-dir]                     # regenerate and force a rebuild (--clean drops the build cache too)
+devbox stop [project-dir|--all]                  # stop one project's container, or every running one
+devbox status                                    # every running devbox container and its version
+devbox doctor [project-dir]                      # host checks, plus in-container checks if it has a container running
+devbox firewall add <domain> [project-dir]       # allowlist one more domain
+devbox firewall enable <preset> [project-dir]    # allowlist a known tool's domains
+devbox firewall list [project-dir]               # show what's allowed and why
+devbox firewall test <domain> [project-dir]      # check reachability under current rules
 ```
 
-See Firewall below for details on `devbox firewall`.
+See Firewall below for details on `devbox firewall`, and Project
+layout below for what `.devbox/` vs. `.devcontainer/` means.
 
-First run on a directory with no `.devcontainer/` bootstraps one from
-this template. Each project's copy is then independent — edits here
-don't propagate to already-bootstrapped projects.
+First run on a directory with no `.devcontainer/` generates one.
+`devbox <project-dir>` also runs the host checks above automatically
+before building, and stops with the same fix commands if anything's
+missing.
 
-`devbox <project-dir>` also runs these checks automatically before
-building, and stops with the same fix commands if anything's missing.
+A project bootstrapped by a pre-0.5 devbox (plain one-time copy under
+`.devcontainer/`, no `.devbox/`) is migrated automatically on its next
+`devbox`/`update`/`rebuild`: the old `.devcontainer/` is moved aside to
+`.devcontainer.v0-backup/` (never deleted automatically — remove it
+yourself once you've checked the result) and a `.devbox/` is written
+from what it had enabled.
 
-Bootstrapping only copies the template's files, not its `.git` — a
-project's `.devcontainer/` is never a clone of this repo, so git
-commands run inside a bootstrapped project can't accidentally target
-this template's remote.
+## Project layout
+
+```text
+<project>/
+  .devbox/              # yours. committed. devbox never regenerates this away.
+    devbox.json          # harnesses, firewall presets, extra devcontainer features
+    allow.txt             # extra allowed hosts for this project, one per line
+    Dockerfile.extra      # optional: extra Dockerfile lines, inserted before USER node
+  .devcontainer/        # generated from the installed devbox version + .devbox/ above.
+                        # safe to delete -- the next devbox/update/rebuild rewrites it.
+```
+
+`devbox` regenerates `.devcontainer/` whenever it's missing or stale
+(the installed devbox version or anything under `.devbox/` changed
+since the last generation) — same version plus same `.devbox/` always
+produces the same output, so `.devcontainer/` never needs to be
+committed or hand-edited. Commit `.devbox/` instead.
 
 ## Platform notes
 
@@ -348,20 +372,21 @@ newgrp docker          # or log out/in
 ## Versioning
 
 This repo follows [Semantic Versioning](https://semver.org/) and keeps
-a [CHANGELOG.md](CHANGELOG.md). The current version is also stamped
-in `VERSION` at the repo root, and in the "Seeded by devbox vX.Y.Z"
-line near the top of [AGENTS.md](AGENTS.md). A release bumps both.
-The `AGENTS.md` stamp records which version seeded a given project's
-copy, which is deliberately not the same claim as which version it runs
-on now: that one is `.devcontainer/VERSION`, since `AGENTS.md` is seeded
-once and never overwritten.
+a [CHANGELOG.md](CHANGELOG.md). The current version is also stamped in
+`VERSION` at the repo root, and in the "Seeded by devbox vX.Y.Z" line
+near the top of [AGENTS.md](AGENTS.md) — that line is substituted with
+whatever version actually generated the copy each time, so a project's
+root `AGENTS.md` always says which devbox version it was seeded by,
+even though it's only written once and never overwritten after that.
 
-Because `devbox` bootstraps a project's `.devcontainer/` with a plain
-file copy rather than a git submodule, that copy carries its own
-`VERSION` file frozen at bootstrap time. `devbox <project-dir>`
-compares it against the template's current version and tells you if
-a newer template version is available — check CHANGELOG.md for what
-changed, then re-bootstrap if you want it.
+A project's generated `.devcontainer/.devbox-version` records which
+installed devbox version (and which `.devbox/` contents) last produced
+it, so `devbox status` and `devbox doctor` can tell you when a project
+is behind. `devbox update [project-dir]` brings both the installed tool
+and the project up to date in one step — see CHANGELOG.md for what
+changed. Migrating a pre-0.5 project (a plain one-time `.devcontainer/`
+copy, no `.devbox/`) happens automatically the first time any of
+`devbox`/`update`/`rebuild` sees one; see Install above.
 
 ## License
 

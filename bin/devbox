@@ -1,0 +1,379 @@
+#!/usr/bin/env bash
+# devbox: open a sandboxed devcontainer for a project.
+#
+# This used to be a function sourced into the owner's interactive shell
+# (see CHANGELOG v0.5.0), which worked but meant `devbox <dir>` silently
+# changed the calling shell's cwd -- a side effect some found surprising
+# and none actually relied on. As a plain executable it can't do that:
+# it only ever affects its own process, which is also what makes it
+# work the same from any shell, not just the one install.sh patched.
+set -euo pipefail
+
+# DEVBOX_HOME is this installed checkout's own root: the parent of the
+# directory this script lives in. install.sh runs it through a symlink
+# at ~/.local/bin/devbox, so BASH_SOURCE needs resolving through that --
+# plain `dirname "${BASH_SOURCE[0]}"` would resolve to ~/.local/bin/..
+# (~/.local) instead of the checkout the symlink points at. No `readlink
+# -f`/`realpath`: macOS's readlink doesn't support -f and realpath isn't
+# guaranteed present, so resolve one level at a time by hand instead.
+_devbox_resolve_self() {
+  local src="${BASH_SOURCE[0]}" dir target
+  while [[ -L "$src" ]]; do
+    dir="$(cd -P "$(dirname "$src")" && pwd)"
+    target="$(readlink "$src")"
+    case "$target" in
+      /*) src="$target" ;;
+      *) src="$dir/$target" ;;
+    esac
+  done
+  cd -P "$(dirname "$src")" && pwd
+}
+export DEVBOX_HOME="${DEVBOX_HOME:-$(cd "$(_devbox_resolve_self)/.." && pwd)}"
+
+# shellcheck source=lib/common.sh
+source "$DEVBOX_HOME/lib/common.sh"
+# shellcheck source=lib/config.sh
+source "$DEVBOX_HOME/lib/config.sh"
+# shellcheck source=lib/generate.sh
+source "$DEVBOX_HOME/lib/generate.sh"
+# shellcheck source=lib/migrate.sh
+source "$DEVBOX_HOME/lib/migrate.sh"
+# shellcheck source=lib/firewall.sh
+source "$DEVBOX_HOME/lib/firewall.sh"
+# shellcheck source=lib/doctor.sh
+source "$DEVBOX_HOME/lib/doctor.sh"
+
+_devbox_usage() {
+  cat <<'EOF'
+usage: devbox [dir]                 open a project (default: .)
+       devbox shell [dir]           bash inside the project's container, starting it if needed
+       devbox init [dir]            create .devbox/ with defaults
+       devbox update [dir]          update devbox, then regenerate the project
+       devbox update --self         update devbox only
+       devbox update --check        report whether a newer devbox is available
+       devbox rebuild [dir]         regenerate and rebuild (--clean also drops the build cache)
+       devbox stop [dir|--all]      stop one project's container, or all of them
+       devbox status                every running devbox container and its version
+       devbox doctor [dir]          host checks, plus in-container checks if dir has one running
+       devbox firewall <add|enable|list|test> ...
+       devbox version
+       devbox help
+EOF
+}
+
+# Pre-flight host checks shared by every command that's about to touch
+# Docker. Prints nothing when everything passes; prints the full report
+# (and fails) when something doesn't, same as pre-phase-2 devbox.
+_devbox_doctor_gate() {
+  local -a lines=()
+  local line ok=1
+  while IFS= read -r line; do
+    lines+=("$line")
+    [[ "$line" == "[FAIL]"* ]] && ok=0
+  done < <(_devbox_doctor_host)
+  if [[ "$ok" == "0" ]]; then
+    echo "devbox doctor:"
+    for line in "${lines[@]}"; do
+      echo "  $line"
+    done
+    return 1
+  fi
+  return 0
+}
+
+_devbox_enter_project() {
+  local dir_arg="$1" dir
+  dir="$(devbox_resolve_project_dir "$dir_arg")" || return 1
+  DEVBOX_PROJECT_NAME="$(devbox_project_name "$dir")"
+  export DEVBOX_PROJECT_NAME
+  cd "$dir" || return 1
+  devbox_migrate_if_needed "$dir"
+  devbox_generate_if_stale "$dir"
+  printf '%s\n' "$dir"
+}
+
+devbox_cmd_open() {
+  local dir_arg="${1:-}"
+  if [[ -z "$dir_arg" ]]; then
+    _devbox_usage >&2
+    return 1
+  fi
+  _devbox_doctor_gate || return 1
+  local dir
+  dir="$(_devbox_enter_project "$dir_arg")" || return 1
+
+  DOCKER_BUILDKIT=1 devcontainer up --workspace-folder . || return 1
+
+  local sessions_dir="$dir/.devbox-sessions" logfile
+  mkdir -p "$sessions_dir"
+  logfile="$sessions_dir/$(date +%Y-%m-%dT%H-%M-%S).log"
+  echo "devbox: recording session to $logfile"
+  if [[ "$(uname)" == "Darwin" ]]; then
+    script -q "$logfile" devcontainer exec --workspace-folder . bash
+  else
+    script -q -c "devcontainer exec --workspace-folder . bash" "$logfile"
+  fi
+  echo "devbox: session ended, transcript saved to $logfile"
+
+  local cid
+  cid="$(devbox_container_id "$dir")"
+  if [[ -n "$cid" ]]; then
+    echo "devbox: stopping container $cid"
+    docker stop "$cid" >/dev/null
+  fi
+}
+
+# Lighter-weight than devbox_cmd_open: starts the container if needed
+# and attaches, but doesn't record a session transcript or stop the
+# container afterwards. Meant for popping in and out without tearing
+# anything down -- useful on its own, and the entry point a later
+# release's default Paseo-fronted `devbox [dir]` will fall back to.
+devbox_cmd_shell() {
+  local dir_arg="${1:-.}"
+  _devbox_doctor_gate || return 1
+  _devbox_enter_project "$dir_arg" >/dev/null || return 1
+  DOCKER_BUILDKIT=1 devcontainer up --workspace-folder . || return 1
+  devcontainer exec --workspace-folder . bash
+}
+
+devbox_cmd_init() {
+  local dir_arg="${1:-.}" dir
+  dir="$(devbox_resolve_project_dir "$dir_arg")" || return 1
+  if [[ -f "$dir/.devbox/devbox.json" ]]; then
+    echo "devbox: $dir/.devbox/devbox.json already exists -- not overwriting"
+    return 0
+  fi
+  local harnesses="claude-code,codex" presets="base,claude-code" input
+  if [[ -t 0 ]]; then
+    read -r -p "Harnesses to install [claude-code,codex]: " input || true
+    [[ -n "$input" ]] && harnesses="$input"
+    read -r -p "Firewall presets to enable [base,claude-code]: " input || true
+    [[ -n "$input" ]] && presets="$input"
+  fi
+  devbox_config_init "$dir"
+  local h_json p_json cfg tmp
+  h_json="$(tr ',' '\n' <<< "$harnesses" | sed '/^$/d' | jq -R . | jq -s .)"
+  p_json="$(tr ',' '\n' <<< "$presets" | sed '/^$/d' | jq -R . | jq -s .)"
+  cfg="$(devbox_config_path "$dir")"
+  tmp="$(devbox_mktemp)"
+  jq --argjson h "$h_json" --argjson p "$p_json" '.harnesses = $h | .presets = $p' "$cfg" > "$tmp" && mv "$tmp" "$cfg"
+  echo "devbox: initialized $dir/.devbox/"
+}
+
+_devbox_print_changelog_since() {
+  local home="$1" old="$2" new="$3"
+  [[ -f "$home/CHANGELOG.md" ]] || return 0
+  echo "--- CHANGELOG since v$old ---"
+  awk -v new="## [$new]" -v old="## [$old]" '
+    $0 == new { show = 1 }
+    $0 == old { show = 0 }
+    show { print }
+  ' "$home/CHANGELOG.md"
+}
+
+devbox_cmd_update() {
+  local self_only=0 check_only=0 dir_arg="."
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --self) self_only=1 ;;
+      --check) check_only=1 ;;
+      *) dir_arg="$1" ;;
+    esac
+    shift
+  done
+
+  local home current_version
+  home="$(devbox_home)"
+  current_version="$(devbox_template_version)"
+
+  if [[ ! -d "$home/.git" ]]; then
+    echo "devbox: $home is not a git checkout -- can't self-update. Re-run install.sh." >&2
+    return 1
+  fi
+
+  git -C "$home" fetch --tags --quiet origin
+
+  local latest_tag target_ref
+  latest_tag="$(git -C "$home" tag --list 'v*' | sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n1)"
+  target_ref=""
+  if [[ -n "$latest_tag" ]] && devbox_version_gt "$latest_tag" "$current_version"; then
+    target_ref="v$latest_tag"
+  else
+    # devbox's own release tags as of phase 2 lag behind VERSION/CHANGELOG.md
+    # (last tag predates this release) -- fall back to following main until
+    # tagging catches up at the 1.0 release.
+    target_ref="origin/main"
+  fi
+
+  if [[ "$check_only" == "1" ]]; then
+    local available
+    available="$(git -C "$home" show "$target_ref:VERSION" 2>/dev/null || echo "?")"
+    echo "devbox: installed v$current_version, available: v$available (via $target_ref)"
+    return 0
+  fi
+
+  git -C "$home" checkout --quiet "$target_ref"
+  local new_version
+  new_version="$(devbox_template_version)"
+  if [[ "$new_version" != "$current_version" ]]; then
+    echo "devbox: updated v$current_version -> v$new_version"
+    _devbox_print_changelog_since "$home" "$current_version" "$new_version"
+  else
+    echo "devbox: already up to date (v$current_version)"
+  fi
+
+  [[ "$self_only" == "1" ]] && return 0
+
+  local dir
+  dir="$(_devbox_enter_project "$dir_arg")" || return 1
+  if [[ -n "$(devbox_container_id "$dir")" ]]; then
+    DOCKER_BUILDKIT=1 devcontainer up --workspace-folder .
+  fi
+}
+
+devbox_cmd_rebuild() {
+  local clean=0 dir_arg="."
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --clean) clean=1 ;;
+      *) dir_arg="$1" ;;
+    esac
+    shift
+  done
+  _devbox_doctor_gate || return 1
+  local dir
+  dir="$(devbox_resolve_project_dir "$dir_arg")" || return 1
+  DEVBOX_PROJECT_NAME="$(devbox_project_name "$dir")"
+  export DEVBOX_PROJECT_NAME
+  devbox_migrate_if_needed "$dir"
+  devbox_generate "$dir"
+  local -a extra_args=(--remove-existing-container)
+  [[ "$clean" == "1" ]] && extra_args+=(--build-no-cache)
+  DOCKER_BUILDKIT=1 devcontainer up --workspace-folder "$dir" "${extra_args[@]}"
+}
+
+devbox_cmd_stop() {
+  command -v docker >/dev/null 2>&1 || { echo "devbox: docker not found" >&2; return 1; }
+  if [[ "${1:-}" == "--all" ]]; then
+    local -a cids
+    cids=()
+    while IFS= read -r line; do
+      [[ -n "$line" ]] && cids+=("$line")
+    done < <(docker ps -q --filter "label=devcontainer.local_folder")
+    if [[ "${#cids[@]}" -eq 0 ]]; then
+      echo "devbox: no running devbox containers"
+      return 0
+    fi
+    local cid
+    for cid in "${cids[@]}"; do
+      echo "devbox: stopping container $cid"
+      docker stop "$cid" >/dev/null
+    done
+    return 0
+  fi
+  local dir
+  dir="$(devbox_resolve_project_dir "${1:-.}")" || return 1
+  local cid
+  cid="$(devbox_container_id "$dir")"
+  if [[ -z "$cid" ]]; then
+    echo "devbox: no running container for $dir"
+    return 0
+  fi
+  echo "devbox: stopping container $cid"
+  docker stop "$cid" >/dev/null
+}
+
+devbox_cmd_status() {
+  command -v docker >/dev/null 2>&1 || { echo "devbox: docker not found" >&2; return 1; }
+  local -a cids
+  cids=()
+  while IFS= read -r line; do
+    [[ -n "$line" ]] && cids+=("$line")
+  done < <(docker ps -q --filter "label=devcontainer.local_folder")
+  if [[ "${#cids[@]}" -eq 0 ]]; then
+    echo "devbox: no running devbox containers"
+    return 0
+  fi
+  local template_version
+  template_version="$(devbox_template_version)"
+  local cid folder proj_version
+  for cid in "${cids[@]}"; do
+    folder="$(docker inspect -f '{{ index .Config.Labels "devcontainer.local_folder" }}' "$cid" 2>/dev/null || echo "?")"
+    proj_version="$(devbox_project_version "$folder")"
+    [[ -z "$proj_version" ]] && proj_version="?"
+    if [[ "$proj_version" != "$template_version" ]]; then
+      proj_version="$proj_version (installed: $template_version -- devbox update)"
+    fi
+    echo "$folder  [$cid]  v$proj_version"
+  done
+}
+
+devbox_cmd_doctor() {
+  local dir_arg="${1:-.}" proj host_ok=1 container_ok=1 proj_resolved=0 line
+
+  echo "devbox doctor:"
+  while IFS= read -r line; do
+    echo "  $line"
+    [[ "$line" == "[FAIL]"* ]] && host_ok=0
+  done < <(_devbox_doctor_host)
+
+  if proj="$(devbox_resolve_project_dir "$dir_arg" 2>/dev/null)"; then
+    proj_resolved=1
+    _devbox_doctor_container "$proj" || container_ok=0
+  fi
+
+  if [[ "$host_ok" == "1" ]] && { [[ "$proj_resolved" == "0" ]] || [[ "$container_ok" == "1" ]]; }; then
+    echo "  all checks passed"
+  fi
+
+  [[ "$host_ok" == "1" && "$container_ok" == "1" ]]
+}
+
+main() {
+  local cmd="${1:-}"
+  case "$cmd" in
+    ""|-h|--help|help)
+      _devbox_usage
+      ;;
+    version)
+      devbox_template_version
+      ;;
+    doctor)
+      shift
+      devbox_cmd_doctor "$@"
+      ;;
+    shell)
+      shift
+      devbox_cmd_shell "$@"
+      ;;
+    init)
+      shift
+      devbox_cmd_init "$@"
+      ;;
+    update)
+      shift
+      devbox_cmd_update "$@"
+      ;;
+    rebuild)
+      shift
+      devbox_cmd_rebuild "$@"
+      ;;
+    stop)
+      shift
+      devbox_cmd_stop "$@"
+      ;;
+    status)
+      shift
+      devbox_cmd_status "$@"
+      ;;
+    firewall)
+      shift
+      devbox_firewall "$@"
+      ;;
+    *)
+      devbox_cmd_open "$cmd"
+      ;;
+  esac
+}
+
+main "$@"

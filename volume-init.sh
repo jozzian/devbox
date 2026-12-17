@@ -5,6 +5,8 @@
 # the isolated Claude Code home.
 set -eu
 target_uid="$(id -u node)"
+# Literal path, not a command meant to be run.
+# shellcheck disable=SC2041
 for d in '/home/node/.claude'; do
     [ -e "$d" ] || continue
     # Only chown freshly-mounted (root-owned) volumes. Docker creates named

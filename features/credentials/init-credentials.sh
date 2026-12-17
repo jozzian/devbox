@@ -30,7 +30,7 @@ mitmdump \
     -q &
 
 # ── 4. Wait for proxy to be ready ─────────────────────────────────
-for i in $(seq 1 50); do
+for _ in $(seq 1 50); do
     if ss -tlnp 2>/dev/null | grep -q ":$PROXY_PORT"; then
         echo "Credential injection proxy ready on port $PROXY_PORT."
         exit 0

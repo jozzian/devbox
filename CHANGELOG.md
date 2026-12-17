@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- Removed the `aliyun-modelstudio` firewall preset. It embedded an
+  account-specific Aliyun Model Studio workspace hostname
+  (`ws-<id>.ap-southeast-1.maas.aliyuncs.com`). The hostname remains
+  in this repo's git history from earlier commits; it was judged low
+  severity (a workspace identifier, not a credential) and history was
+  left as-is rather than rewritten. Model access is moving to
+  OpenRouter in a later release.
+
+### Changed
+
+- `hooks/pre-commit` no longer names a specific external secret
+  scanner. It now runs `gitleaks` when present on `PATH` (or at
+  `$GITLEAKS_BIN`) and otherwise falls back to the existing pattern
+  grep, same as before.
+
+### Added
+
+- CI (GitHub Actions): `gitleaks` on every PR and push to `main`,
+  plus `shellcheck` across all shell scripts.
+
 ## [0.4.0] - 2026-08-19
 
 Slims the image by about 85 MB and speeds up cold builds. No change to

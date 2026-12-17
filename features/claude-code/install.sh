@@ -44,6 +44,8 @@ install_claude_code
 
 # The installer places the binary in ~/.local/bin/ which isn't on PATH by
 # default. Add it via the standard system-wide config for each shell.
+# $HOME is meant literally, expanded later when profile.d sources this.
+# shellcheck disable=SC2016
 echo 'export PATH="$HOME/.local/bin:$PATH"' > /etc/profile.d/claude-code.sh
 
 mkdir -p /etc/fish/conf.d

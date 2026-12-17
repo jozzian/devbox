@@ -1,26 +1,19 @@
 #!/bin/sh
-# Prefer Repo Guardian (wraps gitleaks: real allowlist, redaction,
-# fingerprinted findings) when it's on PATH; fall back to a plain
-# pattern grep otherwise. Set REPO_GUARDIAN_BIN if rg-scan isn't on PATH.
-rg_scan="${REPO_GUARDIAN_BIN:-$(command -v rg-scan 2>/dev/null)}"
+# Prefer gitleaks when it's on PATH; fall back to a plain pattern grep
+# otherwise. Set GITLEAKS_BIN to point at a binary not on PATH.
+gitleaks_bin="${GITLEAKS_BIN:-$(command -v gitleaks 2>/dev/null)}"
 
-if [ -n "$rg_scan" ] && [ -x "$rg_scan" ]; then
-  report="$("$rg_scan" . --mode working-tree 2>/tmp/rg-scan-precommit.err)"
+if [ -n "$gitleaks_bin" ] && [ -x "$gitleaks_bin" ]; then
+  report="$("$gitleaks_bin" protect --staged --no-banner -v 2>&1)"
   status=$?
   case "$status" in
     0) : ;;
-    1)
-      echo "pre-commit: repo-guardian found secret-shaped content in the working tree:" >&2
+    *)
+      echo "pre-commit: gitleaks found secret-shaped content in the staged diff:" >&2
       echo "$report" >&2
-      rm -f /tmp/rg-scan-precommit.err
       exit 1
       ;;
-    *)
-      echo "pre-commit: repo-guardian errored (exit $status), falling back to pattern check." >&2
-      cat /tmp/rg-scan-precommit.err >&2
-      ;;
   esac
-  rm -f /tmp/rg-scan-precommit.err
 fi
 
 pattern="(?i)(password|passwd|secret|token|api[_-]?key|access[_-]?key)\s*[:=]\s*['\"]?[A-Za-z0-9+/_-]{8,}"

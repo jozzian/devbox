@@ -232,7 +232,6 @@ rebuild needed.
 | `codex` | `api.openai.com`, `auth.openai.com`, `chatgpt.com` | No — `devbox firewall enable codex` if you use OpenAI's Codex CLI |
 | `socket` | `api.socket.dev`, `socket.dev` | No |
 | `hermes` | `hermes-agent.nousresearch.com` | No |
-| `aliyun-modelstudio` | `dashscope-intl.aliyuncs.com`, `ws-5gd38sq7ojerxjn7.ap-southeast-1.maas.aliyuncs.com`, `token-plan.ap-southeast-1.maas.aliyuncs.com` | No |
 
 Only `base` and `claude-code` are on by default — everything else needs
 an explicit `devbox firewall enable <preset>` per project.

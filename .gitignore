@@ -4,3 +4,7 @@
 # Per-devbox instance state, not part of the template
 .devcontainer/
 .claude/settings.local.json
+
+# Local secret-scan / lint output, not part of the template
+gitleaks-report.*
+.shellcheckrc.local

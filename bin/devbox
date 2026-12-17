@@ -81,15 +81,17 @@ _devbox_doctor_gate() {
   return 0
 }
 
+# Call directly, never inside $(...): the cd, the export and
+# DEVBOX_PROJECT_DIR have to reach the calling shell.
 _devbox_enter_project() {
   local dir_arg="$1" dir
   dir="$(devbox_resolve_project_dir "$dir_arg")" || return 1
   DEVBOX_PROJECT_NAME="$(devbox_project_name "$dir")"
   export DEVBOX_PROJECT_NAME
   cd "$dir" || return 1
-  devbox_migrate_if_needed "$dir"
+  devbox_migrate_if_needed "$dir" || return 1
   devbox_generate_if_stale "$dir"
-  printf '%s\n' "$dir"
+  DEVBOX_PROJECT_DIR="$dir"
 }
 
 devbox_cmd_open() {
@@ -99,8 +101,8 @@ devbox_cmd_open() {
     return 1
   fi
   _devbox_doctor_gate || return 1
-  local dir
-  dir="$(_devbox_enter_project "$dir_arg")" || return 1
+  _devbox_enter_project "$dir_arg" || return 1
+  local dir="$DEVBOX_PROJECT_DIR"
 
   DOCKER_BUILDKIT=1 devcontainer up --workspace-folder . || return 1
 
@@ -131,7 +133,7 @@ devbox_cmd_open() {
 devbox_cmd_shell() {
   local dir_arg="${1:-.}"
   _devbox_doctor_gate || return 1
-  _devbox_enter_project "$dir_arg" >/dev/null || return 1
+  _devbox_enter_project "$dir_arg" || return 1
   DOCKER_BUILDKIT=1 devcontainer up --workspace-folder . || return 1
   devcontainer exec --workspace-folder . bash
 }
@@ -225,7 +227,8 @@ devbox_cmd_update() {
   [[ "$self_only" == "1" ]] && return 0
 
   local dir
-  dir="$(_devbox_enter_project "$dir_arg")" || return 1
+  _devbox_enter_project "$dir_arg" || return 1
+  dir="$DEVBOX_PROJECT_DIR"
   if [[ -n "$(devbox_container_id "$dir")" ]]; then
     DOCKER_BUILDKIT=1 devcontainer up --workspace-folder .
   fi

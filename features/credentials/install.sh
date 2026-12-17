@@ -5,8 +5,9 @@ echo "Installing credential injection proxy dependencies..."
 
 # Install mitmproxy (includes mitmdump) and CA certificate tools
 apt-get update && apt-get install -y --no-install-recommends \
-    mitmproxy ca-certificates sudo \
-    && apt-get clean && rm -rf /var/lib/apt/lists/* 2>/dev/null || true
+    mitmproxy ca-certificates sudo
+apt-get clean
+rm -rf /var/lib/apt/lists/* 2>/dev/null || true
 
 # Copy runtime scripts to stable locations (root-owned, not writable by dev)
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

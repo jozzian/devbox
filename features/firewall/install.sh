@@ -10,8 +10,9 @@ echo "Installing firewall dependencies..."
 # libxml2 and libicu72, 43 MB of which 35 MB is Unicode collation tables --
 # to run two lookups per container start.
 apt-get update && apt-get install -y --no-install-recommends \
-    iptables ipset curl iproute2 jq sudo \
-    && apt-get clean && rm -rf /var/lib/apt/lists/* 2>/dev/null || true
+    iptables ipset curl iproute2 jq sudo
+apt-get clean
+rm -rf /var/lib/apt/lists/* 2>/dev/null || true
 
 # Copy the firewall init script and network policy to stable locations (root-owned, not writable by dev)
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

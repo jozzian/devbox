@@ -1,3 +1,7 @@
+# shellcheck shell=bash
+# This file is sourced into the owner's interactive shell (see README),
+# never executed directly, so it has no shebang of its own.
+
 _devbox_doctor() {
   local verbose="${1:-0}"
   local -a lines=()
@@ -19,6 +23,8 @@ _devbox_doctor() {
     local docker_err
     docker_err="$(docker info 2>&1 >/dev/null)"
     if printf '%s' "$docker_err" | grep -qi "permission denied"; then
+      # $USER is meant literally here, for the owner to copy-paste.
+      # shellcheck disable=SC2016
       lines+=('[FAIL] docker: permission denied on docker.sock -- fix: sudo usermod -aG docker $USER && newgrp docker   # or log out/in')
     else
       lines+=("[FAIL] docker daemon not reachable -- fix: start Docker (sudo systemctl start docker, or open Docker Desktop/OrbStack)")
@@ -29,6 +35,8 @@ _devbox_doctor() {
   if command -v devcontainer >/dev/null 2>&1; then
     lines+=("[ok]   devcontainer CLI on PATH")
   else
+    # The embedded $HOME is meant literally, for the owner's rc file.
+    # shellcheck disable=SC2016
     lines+=('[FAIL] devcontainer CLI not found on PATH -- fix: curl -fsSL https://raw.githubusercontent.com/devcontainers/cli/main/scripts/install.sh | sh && echo '"'"'export PATH="$HOME/.devcontainers/bin:$PATH"'"'"' >> ~/.bashrc && source ~/.bashrc')
     ok=0
   fi
@@ -222,7 +230,7 @@ _devbox_firewall() {
       if [[ ! -f "$src" ]]; then
         echo "devbox: unknown preset '$preset' (no $src)" >&2
         echo "        available presets:" >&2
-        ls "$HOME/.devbox-template/features/firewall/presets" 2>/dev/null | sed 's/\.txt$//' | sed 's/^/          /' >&2
+        find "$HOME/.devbox-template/features/firewall/presets" -maxdepth 1 -name '*.txt' 2>/dev/null | sed 's#.*/##; s/\.txt$//; s/^/          /' >&2
         return 1
       fi
       mkdir -p "$proj/.devcontainer/firewall.d"
@@ -282,7 +290,8 @@ devbox() {
   # renaming its ~/.claude volume and silently orphaning the stored login.
   local project_basename
   project_basename="$(basename "$dir")"
-  export DEVBOX_PROJECT_NAME="$(printf '%s' "$project_basename" | tr -c 'A-Za-z0-9_.-' '-')"
+  DEVBOX_PROJECT_NAME="$(printf '%s' "$project_basename" | tr -c 'A-Za-z0-9_.-' '-')"
+  export DEVBOX_PROJECT_NAME
   builtin cd "$dir" || return 1
   local template_dir="$HOME/.devbox-template"
   if [[ ! -f .devcontainer/devcontainer.json && ! -f .devcontainer.json ]]; then
@@ -327,7 +336,8 @@ devbox() {
   DOCKER_BUILDKIT=1 devcontainer up --workspace-folder . || return 1
   local sessions_dir="$dir/.devbox-sessions"
   mkdir -p "$sessions_dir"
-  local logfile="$sessions_dir/$(date +%Y-%m-%dT%H-%M-%S).log"
+  local logfile
+  logfile="$sessions_dir/$(date +%Y-%m-%dT%H-%M-%S).log"
   echo "devbox: recording session to $logfile"
   if [[ "$(uname)" == "Darwin" ]]; then
     script -q "$logfile" devcontainer exec --workspace-folder . bash

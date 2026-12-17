@@ -15,7 +15,7 @@ fi
 # purpose: vet the new installer, then override with
 # DEVBOX_CLAUDE_INSTALLER_SHA256, or set
 # DEVBOX_ALLOW_UNVERIFIED_INSTALLERS=1 to skip verification entirely.
-DEFAULT_INSTALLER_SHA256="cde4f1702d3b1695f92b73d26888364e17bca476e17f0fd676484c951d36c125"
+DEFAULT_INSTALLER_SHA256="2c5506d110560bf618bbe88f678f2c2a0047c86a9c6585fc84976120b1de0b44"
 
 install_claude_code() {
     installer="$(mktemp /tmp/devbox-claude-installer.XXXXXX)"

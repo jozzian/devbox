@@ -6,7 +6,7 @@ first time `devbox` set up this project (see `.devcontainer/README.md`
 for how devbox itself works) -- edit or remove it freely, devbox never
 overwrites an existing one.
 
-Seeded by devbox **v0.3.0** -- <https://github.com/jozzian/devbox>.
+Seeded by devbox **v0.4.0** -- <https://github.com/jozzian/devbox>.
 That's the version that seeded this file, not necessarily the one the
 project runs on now: `.devcontainer/VERSION` is authoritative for that,
 and `.devcontainer/CHANGELOG.md` says what changed between them. Quote

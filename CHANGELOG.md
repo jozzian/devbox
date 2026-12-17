@@ -28,6 +28,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - CI (GitHub Actions): `gitleaks` on every PR and push to `main`,
   plus `shellcheck` across all shell scripts.
+- `devbox` is now a real executable (`bin/devbox`, sourcing helpers
+  from `lib/`) installed by `install.sh` into `~/.local/share/devbox`
+  and linked at `~/.local/bin/devbox`, rather than a function sourced
+  into the owner's interactive shell. It no longer changes the calling
+  shell's working directory as a side effect, and works from any shell,
+  not just the one that sourced it.
+- A project's config is now split: `.devbox/` (`devbox.json`,
+  `allow.txt`, optional `Dockerfile.extra`) is committed and never
+  touched by regeneration; `.devcontainer/` is generated from the
+  installed devbox version plus `.devbox/` and is safe to delete. This
+  replaces the old one-time copy, which meant `firewall.d/` and any
+  `devcontainer.json` edits were silently destroyed by the only
+  supported way to pick up a template change (`rm -rf .devcontainer &&
+  devbox .`).
+- New commands: `devbox shell`, `devbox init`, `devbox update`
+  (`--self`, `--check`), `devbox rebuild` (`--clean`), `devbox stop`
+  (`--all`), `devbox status`. `devbox doctor` now also checks the
+  firewall from inside a running container (github.com reachable,
+  example.com blocked), not just host requirements.
+- A pre-0.5 project (old one-time `.devcontainer/` copy, no `.devbox/`)
+  migrates automatically on its next `devbox`/`update`/`rebuild`: enabled
+  presets and custom allowlist entries move into `.devbox/`, extra
+  `devcontainer.json` features move into `.devbox/devbox.json`, and the
+  old `.devcontainer/` is moved aside to `.devcontainer.v0-backup/`
+  (never deleted automatically).
+- New host dependency: `jq`, used to read and write
+  `.devbox/devbox.json`. `devbox doctor` checks for it.
+- `.devbox/Dockerfile.extra`: extra Dockerfile lines for a single
+  project (e.g. an apt package with no devcontainer feature), inserted
+  before the image drops root.
+
+### Changed
+
+- `firewall.d/*.txt` is now fully generated (from `.devbox/devbox.json`'s
+  `presets` plus `.devbox/allow.txt`) on every regeneration, rather than
+  a one-time copy. `devbox firewall add`/`enable` now write to
+  `.devbox/` and regenerate, instead of writing directly into
+  `.devcontainer/firewall.d/`.
+- Removed the now-redundant one-off repair of a missing `firewall.d/`
+  on an upgraded project: every project now has one generated the same
+  way, every time.
+
+### Fixed
+
+- The "Seeded by devbox vX.Y.Z" line in a project's seeded
+  `AGENTS.md`/`CLAUDE.md` is now substituted with the version that
+  actually generated it, instead of whatever version the template
+  repo's own copy happened to say. The template's copy had drifted to
+  v0.3.0 through the v0.4.0 release; every project bootstrapped in that
+  window got that same wrong stamp regardless of the version they
+  actually ran.
 
 ## [0.4.0] - 2026-08-19
 

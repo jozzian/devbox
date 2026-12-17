@@ -49,5 +49,9 @@ RUN chmod 0755 /usr/local/bin/volume-init.sh \
  && chmod 0440 /etc/sudoers.d/devbox-volumes \
  && printf '%s\n' 'Plugin sudoers_policy sudoers.so' 'Plugin sudoers_io sudoers.so' > /etc/sudo.conf
 
+# lib/generate.sh looks for this exact "USER node" line as the insertion
+# point for a project's .devbox/Dockerfile.extra, so any extra RUN steps
+# still execute as root. Don't reorder it above the apt-get/useradd work
+# above without updating that script too.
 USER node
 ENTRYPOINT ["/bin/bash"]

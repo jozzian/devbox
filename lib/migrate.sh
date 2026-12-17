@@ -74,6 +74,6 @@ devbox_migrate() {
 # No-op once .devbox/ exists.
 devbox_migrate_if_needed() {
   local proj="$1"
-  devbox_migrate_needed "$proj" && devbox_migrate "$proj"
-  return 0
+  devbox_migrate_needed "$proj" || return 0
+  devbox_migrate "$proj"
 }
